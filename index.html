@@ -10,19 +10,47 @@
 <meta name="apple-mobile-web-app-title" content="弹幕">
 <link rel="manifest" href="./manifest.json">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
-<title>弹幕滚动</title>
+<title>悬浮弹幕</title>
 <style>
-  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none}
   html,body{margin:0;height:100%;overflow:hidden;background:#000;
     font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
     touch-action:manipulation;overscroll-behavior:none}
-  #stage{position:fixed;inset:0;overflow:hidden;background:#000}
+  #stage{position:fixed;inset:0;overflow:hidden;background:#000;transition:background .2s}
+  #stage.transparent{background:transparent !important}
+
   .danmu{position:absolute;left:0;white-space:nowrap;font-weight:700;
-    line-height:1.15;will-change:transform;text-shadow:0 0 8px rgba(0,0,0,.55);
+    line-height:1.15;will-change:transform;text-shadow:0 2px 8px rgba(0,0,0,.85);
     pointer-events:none}
+
+  /* 页面内小窗模式 */
+  #stage.windowed{
+    inset:auto;left:8vw;top:110px;width:84vw;height:240px;
+    border-radius:18px;border:1px solid rgba(255,255,255,.28);
+    box-shadow:0 14px 44px rgba(0,0,0,.65);
+    background:rgba(10,12,16,.78);
+    backdrop-filter:blur(10px);
+    overflow:hidden;
+    z-index:20;
+  }
+  #winBar{
+    display:none;position:absolute;left:0;right:0;top:0;height:28px;
+    background:rgba(255,255,255,.08);cursor:move;
+    align-items:center;justify-content:center;z-index:25;
+    font-size:12px;color:rgba(255,255,255,.55);letter-spacing:1px;
+  }
+  #stage.windowed #winBar{display:flex}
+  #winResize{
+    display:none;position:absolute;right:0;bottom:0;width:28px;height:28px;
+    z-index:26;cursor:nwse-resize;
+    background:linear-gradient(135deg,transparent 50%,rgba(255,255,255,.45) 50%);
+    border-bottom-right-radius:18px;
+  }
+  #stage.windowed #winResize{display:block}
+
   #gear{position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);right:12px;
     z-index:40;width:46px;height:46px;border-radius:50%;
-    border:1px solid rgba(255,255,255,.22);background:rgba(30,30,30,.55);
+    border:1px solid rgba(255,255,255,.22);background:rgba(30,30,30,.62);
     color:#fff;font-size:20px;backdrop-filter:blur(10px);
     display:flex;align-items:center;justify-content:center}
   #hint{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);
@@ -32,34 +60,48 @@
     background:rgba(20,20,22,.97);color:#eee;border-radius:18px 18px 0 0;
     padding:18px 16px calc(18px + env(safe-area-inset-bottom,0px));
     transform:translateY(110%);transition:transform .25s ease;
-    max-height:86vh;overflow-y:auto}
+    max-height:88vh;overflow-y:auto}
   #panel.open{transform:translateY(0)}
-  #panel h3{margin:0 0 12px;font-size:15px;font-weight:600;color:#999}
-  textarea{width:100%;min-height:96px;resize:vertical;padding:12px;
+  #panel h3{margin:0 0 10px;font-size:15px;font-weight:600;color:#999}
+  textarea{width:100%;min-height:84px;resize:vertical;padding:12px;
     border-radius:12px;border:1px solid #333;background:#111;color:#eee;
-    font-size:16px;font-family:inherit;line-height:1.5}
-  .row{display:flex;align-items:center;gap:10px;margin-top:14px;font-size:14px}
-  .row .lbl{width:62px;flex:none;color:#999}
+    font-size:16px;font-family:inherit;line-height:1.5;user-select:text}
+  .row{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:14px}
+  .row .lbl{width:66px;flex:none;color:#999}
   .row input[type=range]{flex:1;accent-color:#22c55e}
   .row .val{width:52px;text-align:right;color:#6ee7b7;font-variant-numeric:tabular-nums}
   .row input[type=color]{width:48px;height:34px;padding:0;border:1px solid #333;
     border-radius:8px;background:none}
-  .btns{display:flex;gap:10px;margin-top:18px}
-  .btns button{flex:1;padding:14px;border-radius:12px;border:none;
-    font-size:16px;font-weight:700;font-family:inherit}
+  .checkrow{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:14px;color:#ccc}
+  .checkrow input{width:18px;height:18px;accent-color:#22c55e}
+
+  .btns{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+  .btns button{flex:1;min-width:92px;padding:13px 8px;border-radius:12px;border:none;
+    font-size:15px;font-weight:700;font-family:inherit}
   #btnStart{background:#22c55e;color:#04120a}
   #btnStop{background:#2f2f33;color:#eee}
-  #btnFull{background:#2f2f33;color:#eee;flex:0 0 88px}
+  #btnWin{background:#2563eb;color:#fff}
+  #btnPip{background:#9333ea;color:#fff}
+
+  /* 隐藏的用于画中画小窗的视频和画布 */
+  #pipVideo{position:fixed;left:-9999px;top:-9999px;width:2px;height:2px;opacity:.01;pointer-events:none}
 </style>
 </head>
 <body>
 
-<div id="stage"></div>
-<div id="hint">点右上角 ⚙︎ 设置文字<br>然后点「开始」</div>
+<div id="stage">
+  <div id="winBar">按住此处拖动小窗</div>
+  <div id="winResize"></div>
+</div>
+
+<video id="pipVideo" muted playsinline autoplay></video>
+<canvas id="pipCanvas" width="960" height="540" style="display:none"></canvas>
+
+<div id="hint">点右上角 ⚙︎ 设置文字<br>点「开始」或「悬浮小窗」</div>
 <button id="gear">⚙︎</button>
 
 <div id="panel">
-  <h3>要滚动的内容（一行一条）</h3>
+  <h3>滚动文字（一行一条）</h3>
   <textarea id="text">欢迎来到我的直播间 ✨
 今天也要开心哦
 点个关注不迷路 🎉</textarea>
@@ -71,7 +113,7 @@
   </div>
   <div class="row">
     <span class="lbl">字号</span>
-    <input type="range" id="size" min="16" max="120" step="2" value="42">
+    <input type="range" id="size" min="16" max="120" step="2" value="40">
     <span class="val" id="sizeVal"></span>
   </div>
   <div class="row">
@@ -88,10 +130,18 @@
     <input type="color" id="bg" value="#000000">
   </div>
 
+  <label class="checkrow">
+    <input type="checkbox" id="transparentBg">
+    <span>透明背景（只浮现文字，不要黑底）</span>
+  </label>
+
   <div class="btns">
     <button id="btnStart">开始</button>
     <button id="btnStop">停止</button>
-    <button id="btnFull">全屏</button>
+  </div>
+  <div class="btns">
+    <button id="btnWin">页面小窗模式</button>
+    <button id="btnPip">悬浮小窗播放(PiP)</button>
   </div>
 </div>
 
@@ -100,6 +150,8 @@ const $ = id => document.getElementById(id);
 const stage = $('stage');
 const panel = $('panel');
 const hint  = $('hint');
+const pipVideo = $('pipVideo');
+const pipCanvas = $('pipCanvas');
 
 let running = false, timer = null;
 let lines = [], lineIdx = 0;
@@ -110,8 +162,23 @@ function cfg(){
     speed: +$('speed').value,
     size:  +$('size').value,
     gap:   +$('gap').value,
-    color: $('color').value
+    color: $('color').value,
+    bg:    $('bg').value,
+    transparent: $('transparentBg').checked
   };
+}
+
+function applyBg(){
+  const c = cfg();
+  if (c.transparent) {
+    stage.classList.add('transparent');
+  } else {
+    stage.classList.remove('transparent');
+    if (!stage.classList.contains('windowed')) {
+      stage.style.background = c.bg;
+    }
+  }
+  document.body.style.background = c.transparent ? 'transparent' : c.bg;
 }
 
 function layout(){
@@ -132,7 +199,7 @@ function pickLane(now){
 }
 
 function fire(text, lane){
-  if (stage.children.length > 200) return;
+  if (stage.querySelectorAll('.danmu').length > 120) return;
   const {speed, size, color, gap} = cfg();
   const vw = stage.clientWidth;
 
@@ -168,11 +235,16 @@ function loop(){
   timer = setTimeout(loop, 40);
 }
 
+function loadLines(){
+  lines = $('text').value.split('\n').map(s => s.trim()).filter(Boolean);
+  return lines.length > 0;
+}
+
 function start(){
   stop();
-  lines = $('text').value.split('\n').map(s => s.trim()).filter(Boolean);
-  if (!lines.length){ alert('先写点内容吧～'); return; }
+  if (!loadLines()){ alert('先写点内容吧～'); return; }
   lineIdx = 0;
+  applyBg();
   layout();
   running = true;
   hint.style.opacity = 0;
@@ -194,11 +266,189 @@ async function keepAwake(){
     if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
   }catch(e){}
 }
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') stop();
-  else if (running) keepAwake();
+
+/* ---------- 页面内可拖动小窗 ---------- */
+let isWindowed = false;
+$('btnWin').addEventListener('click', () => {
+  isWindowed = !isWindowed;
+  stage.classList.toggle('windowed', isWindowed);
+  $('btnWin').textContent = isWindowed ? '恢复全屏' : '页面小窗模式';
+  panel.classList.remove('open');
+  applyBg();
+  if (running) start();
 });
 
+// 拖动小窗
+let drag = null;
+$('winBar').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  const rect = stage.getBoundingClientRect();
+  drag = { mode:'move', x:e.clientX, y:e.clientY, left:rect.left, top:rect.top };
+  $('winBar').setPointerCapture(e.pointerId);
+});
+$('winResize').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  e.stopPropagation();
+  const rect = stage.getBoundingClientRect();
+  drag = { mode:'resize', x:e.clientX, y:e.clientY, w:rect.width, h:rect.height };
+  $('winResize').setPointerCapture(e.pointerId);
+});
+window.addEventListener('pointermove', e => {
+  if (!drag) return;
+  if (drag.mode === 'move'){
+    let left = drag.left + (e.clientX - drag.x);
+    let top  = drag.top  + (e.clientY - drag.y);
+    left = Math.max(0, Math.min(window.innerWidth - 80, left));
+    top  = Math.max(0, Math.min(window.innerHeight - 60, top));
+    stage.style.left = left + 'px';
+    stage.style.top  = top + 'px';
+  } else {
+    const w = Math.max(160, drag.w + (e.clientX - drag.x));
+    const h = Math.max(90,  drag.h + (e.clientY - drag.y));
+    stage.style.width  = w + 'px';
+    stage.style.height = h + 'px';
+  }
+});
+window.addEventListener('pointerup', () => {
+  if (drag){
+    drag = null;
+    if (running) start();
+  }
+});
+
+/* ---------- 画中画悬浮小窗 (PiP) ---------- */
+let pipRunning = false;
+let pipRaf = null;
+let pipLanesFree = [];
+let pipLineIdx = 0;
+let pipDanmus = [];
+let pipLastTime = 0;
+
+function resizePipCanvas(){
+  // 固定 16:9 横向小窗，适合悬浮横幅
+  pipCanvas.width = 960;
+  pipCanvas.height = 540;
+}
+
+function startPipCanvas(){
+  if (!loadLines()){ alert('先写点内容吧～'); return; }
+  pipRunning = true;
+  pipDanmus = [];
+  pipLineIdx = 0;
+  resizePipCanvas();
+
+  const size = Math.max(22, Math.min(90, +$('size').value * 1.15));
+  const laneH = Math.round(size * 1.45);
+  const laneCount = Math.max(1, Math.floor(pipCanvas.height / laneH));
+  const topOffset = Math.round((pipCanvas.height - laneCount * laneH) / 2);
+  pipLanesFree = new Array(laneCount).fill(0);
+  pipLastTime = performance.now();
+
+  function drawFrame(now){
+    if (!pipRunning) return;
+    const dt = Math.min(0.05, (now - pipLastTime) / 1000);
+    pipLastTime = now;
+
+    const ctx = pipCanvas.getContext('2d');
+    const { speed, color, gap, bg, transparent } = cfg();
+
+    // 画中画小窗底色（视频小窗不能真透明，用深色底或设定背景色）
+    ctx.fillStyle = transparent ? '#000000' : bg;
+    ctx.fillRect(0, 0, pipCanvas.width, pipCanvas.height);
+
+    // 发射新弹幕
+    for (let i = 0; i < laneCount; i++){
+      if (pipLanesFree[i] <= now){
+        const text = lines[pipLineIdx];
+        pipLineIdx = (pipLineIdx + 1) % lines.length;
+
+        ctx.font = `700 ${size}px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`;
+        const textW = ctx.measureText(text).width;
+
+        pipDanmus.push({
+          text, lane: i, x: pipCanvas.width, w: textW,
+          y: topOffset + i * laneH + size
+        });
+
+        const v = speed * 1.4;
+        pipLanesFree[i] = now + (Math.max(pipCanvas.width, textW) / v) * 1000 + gap;
+        break;
+      }
+    }
+
+    // 绘制与移动
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = `700 ${size}px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`;
+    const v = speed * 1.4;
+
+    for (let i = pipDanmus.length - 1; i >= 0; i--){
+      const d = pipDanmus[i];
+      d.x -= v * dt;
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(0,0,0,0.85)';
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetY = 2;
+      ctx.fillStyle = color;
+      ctx.fillText(d.text, d.x, d.y);
+      ctx.restore();
+
+      if (d.x + d.w < -20) pipDanmus.splice(i, 1);
+    }
+
+    pipRaf = requestAnimationFrame(drawFrame);
+  }
+
+  pipRaf = requestAnimationFrame(drawFrame);
+}
+
+function stopPipCanvas(){
+  pipRunning = false;
+  if (pipRaf) cancelAnimationFrame(pipRaf);
+  pipRaf = null;
+  pipDanmus = [];
+}
+
+$('btnPip').addEventListener('click', async () => {
+  panel.classList.remove('open');
+  try {
+    if (document.pictureInPictureElement){
+      await document.exitPictureInPicture();
+      stopPipCanvas();
+      return;
+    }
+
+    startPipCanvas();
+
+    const stream = pipCanvas.captureStream(30);
+    pipVideo.srcObject = stream;
+    await pipVideo.play();
+
+    if (document.pictureInPictureEnabled && pipVideo.requestPictureInPicture){
+      await pipVideo.requestPictureInPicture();
+    } else if (pipVideo.webkitSetPresentationMode){
+      pipVideo.webkitSetPresentationMode('picture-in-picture');
+    } else {
+      throw new Error('当前浏览器不支持画中画');
+    }
+  } catch (err) {
+    stopPipCanvas();
+    // 不支持画中画时，自动退回页面内小窗模式
+    if (!isWindowed){
+      isWindowed = true;
+      stage.classList.toggle('windowed', true);
+      $('btnWin').textContent = '恢复全屏';
+      if (!running) start(); else start();
+    }
+    alert('当前浏览器不支持系统画中画小窗，已自动切换为【页面小窗模式】。\n安卓建议用 Chrome/Edge 打开；iPhone 可把网页添加到主屏幕后使用。');
+  }
+});
+
+pipVideo.addEventListener('leavepictureinpicture', () => {
+  stopPipCanvas();
+});
+
+/* ---------- 其他事件 ---------- */
 $('gear').addEventListener('click', e => {
   e.stopPropagation();
   panel.classList.toggle('open');
@@ -212,14 +462,6 @@ document.addEventListener('click', e => {
 
 $('btnStart').addEventListener('click', start);
 $('btnStop').addEventListener('click', stop);
-$('btnFull').addEventListener('click', () => {
-  if (document.fullscreenElement) document.exitFullscreen();
-  else if (document.documentElement.requestFullscreen){
-    document.documentElement.requestFullscreen().catch(()=>{});
-  } else {
-    alert('iPhone 请用「分享 → 添加到主屏幕」打开，即可全屏');
-  }
-});
 
 ['speed','size','gap'].forEach(id => {
   const el = $(id), out = $(id+'Val');
@@ -233,14 +475,23 @@ $('color').addEventListener('input', () => {
   const c = $('color').value;
   stage.querySelectorAll('.danmu').forEach(el => el.style.color = c);
 });
-$('bg').addEventListener('input', () => {
-  stage.style.background = $('bg').value;
-});
+$('bg').addEventListener('input', applyBg);
+$('transparentBg').addEventListener('change', applyBg);
+
 window.addEventListener('resize', () => { if (running) start(); });
 
+/* 清理旧缓存 + 注册新 Service Worker，防止白屏 */
 if ('serviceWorker' in navigator){
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(()=>{});
+  window.addEventListener('load', async () => {
+    try {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      for (const r of regs) await r.unregister();
+      if (window.caches){
+        const keys = await caches.keys();
+        await Promise.all(keys.map(k => caches.delete(k)));
+      }
+      await navigator.serviceWorker.register('./sw.js?v=3');
+    } catch(e){}
   });
 }
 </script>

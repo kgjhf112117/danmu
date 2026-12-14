@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="弹幕">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<title>弹幕滚动</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;overflow:hidden;background:#000;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+    touch-action:manipulation;overscroll-behavior:none}
+  #stage{position:fixed;inset:0;overflow:hidden;background:#000}
+  .danmu{position:absolute;left:0;white-space:nowrap;font-weight:700;
+    line-height:1.15;will-change:transform;text-shadow:0 0 8px rgba(0,0,0,.55);
+    pointer-events:none}
+  #gear{position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);right:12px;
+    z-index:40;width:46px;height:46px;border-radius:50%;
+    border:1px solid rgba(255,255,255,.22);background:rgba(30,30,30,.55);
+    color:#fff;font-size:20px;backdrop-filter:blur(10px);
+    display:flex;align-items:center;justify-content:center}
+  #hint{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);
+    z-index:30;color:#8a8f98;font-size:15px;text-align:center;line-height:1.8;
+    pointer-events:none;transition:opacity .4s}
+  #panel{position:fixed;left:0;right:0;bottom:0;z-index:50;
+    background:rgba(20,20,22,.97);color:#eee;border-radius:18px 18px 0 0;
+    padding:18px 16px calc(18px + env(safe-area-inset-bottom,0px));
+    transform:translateY(110%);transition:transform .25s ease;
+    max-height:86vh;overflow-y:auto}
+  #panel.open{transform:translateY(0)}
+  #panel h3{margin:0 0 12px;font-size:15px;font-weight:600;color:#999}
+  textarea{width:100%;min-height:96px;resize:vertical;padding:12px;
+    border-radius:12px;border:1px solid #333;background:#111;color:#eee;
+    font-size:16px;font-family:inherit;line-height:1.5}
+  .row{display:flex;align-items:center;gap:10px;margin-top:14px;font-size:14px}
+  .row .lbl{width:62px;flex:none;color:#999}
+  .row input[type=range]{flex:1;accent-color:#22c55e}
+  .row .val{width:52px;text-align:right;color:#6ee7b7;font-variant-numeric:tabular-nums}
+  .row input[type=color]{width:48px;height:34px;padding:0;border:1px solid #333;
+    border-radius:8px;background:none}
+  .btns{display:flex;gap:10px;margin-top:18px}
+  .btns button{flex:1;padding:14px;border-radius:12px;border:none;
+    font-size:16px;font-weight:700;font-family:inherit}
+  #btnStart{background:#22c55e;color:#04120a}
+  #btnStop{background:#2f2f33;color:#eee}
+  #btnFull{background:#2f2f33;color:#eee;flex:0 0 88px}
+</style>
+</head>
+<body>
+
+<div id="stage"></div>
+<div id="hint">点右上角 ⚙︎ 设置文字<br>然后点「开始」</div>
+<button id="gear">⚙︎</button>
+
+<div id="panel">
+  <h3>要滚动的内容（一行一条）</h3>
+  <textarea id="text">欢迎来到我的直播间 ✨
+今天也要开心哦
+点个关注不迷路 🎉</textarea>
+
+  <div class="row">
+    <span class="lbl">速度</span>
+    <input type="range" id="speed" min="40" max="600" step="10" value="160">
+    <span class="val" id="speedVal"></span>
+  </div>
+  <div class="row">
+    <span class="lbl">字号</span>
+    <input type="range" id="size" min="16" max="120" step="2" value="42">
+    <span class="val" id="sizeVal"></span>
+  </div>
+  <div class="row">
+    <span class="lbl">间距</span>
+    <input type="range" id="gap" min="0" max="1500" step="50" value="300">
+    <span class="val" id="gapVal"></span>
+  </div>
+  <div class="row">
+    <span class="lbl">文字色</span>
+    <input type="color" id="color" value="#00ff9d">
+  </div>
+  <div class="row">
+    <span class="lbl">背景色</span>
+    <input type="color" id="bg" value="#000000">
+  </div>
+
+  <div class="btns">
+    <button id="btnStart">开始</button>
+    <button id="btnStop">停止</button>
+    <button id="btnFull">全屏</button>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const stage = $('stage');
+const panel = $('panel');
+const hint  = $('hint');
+
+let running = false, timer = null;
+let lines = [], lineIdx = 0;
+let lanesFree = [], laneCount = 1, laneH = 60, laneTop = 0;
+
+function cfg(){
+  return {
+    speed: +$('speed').value,
+    size:  +$('size').value,
+    gap:   +$('gap').value,
+    color: $('color').value
+  };
+}
+
+function layout(){
+  const size = +$('size').value;
+  laneH = Math.round(size * 1.5);
+  laneCount = Math.max(1, Math.floor(stage.clientHeight / laneH));
+  laneTop = Math.round((stage.clientHeight - laneCount * laneH) / 2);
+  lanesFree = new Array(laneCount).fill(0);
+}
+
+function pickLane(now){
+  let best = 0;
+  for (let i = 0; i < laneCount; i++){
+    if (lanesFree[i] <= now) return i;
+    if (lanesFree[i] < lanesFree[best]) best = i;
+  }
+  return best;
+}
+
+function fire(text, lane){
+  if (stage.children.length > 200) return;
+  const {speed, size, color, gap} = cfg();
+  const vw = stage.clientWidth;
+
+  const el = document.createElement('div');
+  el.className = 'danmu';
+  el.textContent = text;
+  el.style.fontSize = size + 'px';
+  el.style.color = color;
+  el.style.top = (laneTop + lane * laneH) + 'px';
+  el.style.transform = `translateX(${vw}px)`;
+  stage.appendChild(el);
+
+  const w = el.offsetWidth;
+  const dur = (vw + w) / speed * 1000;
+
+  const anim = el.animate(
+    [{transform:`translateX(${vw}px)`},{transform:`translateX(${-w}px)`}],
+    {duration: dur, easing:'linear', fill:'forwards'}
+  );
+  anim.onfinish = () => el.remove();
+
+  lanesFree[lane] = performance.now() + (Math.max(vw, w) / speed) * 1000 + gap;
+}
+
+function loop(){
+  if (!running) return;
+  const now = performance.now();
+  const lane = pickLane(now);
+  if (lanesFree[lane] <= now){
+    fire(lines[lineIdx], lane);
+    lineIdx = (lineIdx + 1) % lines.length;
+  }
+  timer = setTimeout(loop, 40);
+}
+
+function start(){
+  stop();
+  lines = $('text').value.split('\n').map(s => s.trim()).filter(Boolean);
+  if (!lines.length){ alert('先写点内容吧～'); return; }
+  lineIdx = 0;
+  layout();
+  running = true;
+  hint.style.opacity = 0;
+  loop();
+  panel.classList.remove('open');
+  keepAwake();
+}
+
+function stop(){
+  running = false;
+  clearTimeout(timer);
+  timer = null;
+  stage.querySelectorAll('.danmu').forEach(el => el.remove());
+}
+
+let wakeLock = null;
+async function keepAwake(){
+  try{
+    if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
+  }catch(e){}
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') stop();
+  else if (running) keepAwake();
+});
+
+$('gear').addEventListener('click', e => {
+  e.stopPropagation();
+  panel.classList.toggle('open');
+});
+document.addEventListener('click', e => {
+  if (panel.classList.contains('open') &&
+      !panel.contains(e.target) && e.target !== $('gear')){
+    panel.classList.remove('open');
+  }
+});
+
+$('btnStart').addEventListener('click', start);
+$('btnStop').addEventListener('click', stop);
+$('btnFull').addEventListener('click', () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (document.documentElement.requestFullscreen){
+    document.documentElement.requestFullscreen().catch(()=>{});
+  } else {
+    alert('iPhone 请用「分享 → 添加到主屏幕」打开，即可全屏');
+  }
+});
+
+['speed','size','gap'].forEach(id => {
+  const el = $(id), out = $(id+'Val');
+  const upd = () => out.textContent = el.value;
+  el.addEventListener('input', upd);
+  upd();
+});
+
+$('size').addEventListener('change', () => { if (running) start(); });
+$('color').addEventListener('input', () => {
+  const c = $('color').value;
+  stage.querySelectorAll('.danmu').forEach(el => el.style.color = c);
+});
+$('bg').addEventListener('input', () => {
+  stage.style.background = $('bg').value;
+});
+window.addEventListener('resize', () => { if (running) start(); });
+
+if ('serviceWorker' in navigator){
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(()=>{});
+  });
+}
+</script>
+</body>
+</html>
